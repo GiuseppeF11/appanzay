@@ -334,6 +334,23 @@ function syncLabel() {
   if (window.APZ_FIREBASE) return 'Accedi per salvare nel database';
   return 'Salvataggio solo su questo browser';
 }
+/* Scelta dei file (piano, backup). Su iPhone la scelta del file manda la pagina in secondo piano:
+   niente ridisegni finché è aperta, e il gestore è legato direttamente al campo, così il file non si perde
+   anche se il campo viene sostituito. Nessun filtro "accept": su iPhone renderebbe i .json non selezionabili. */
+let pickingAt = 0;
+const filePicking = () => pickingAt && Date.now() - pickingAt < 120000;
+function onFilePicked(e) {
+  pickingAt = 0;
+  const t = e.target, f = t.files && t.files[0]; if (!f) return;
+  if (t.id === 'imp') readImport(f); else readPlanFile(f, t.id === 'obFile' ? 'onboard' : 'account');
+  try { t.value = '' } catch (err) { }
+}
+document.addEventListener('click', e => {
+  const l = e.target.closest && e.target.closest('.filebtn'); if (!l) return;
+  const i = l.querySelector('input[type=file]'); if (!i) return;
+  i.onchange = onFilePicked; pickingAt = Date.now();
+}, true);
+window.addEventListener('focus', () => { if (pickingAt) setTimeout(() => { if (Date.now() - pickingAt > 1500) pickingAt = 0 }, 1000) });
 /* Chiavi non ancora salvate online: servono a non perdere dati all'uscita dall'account */
 const unsynced = new Set();
 function pushKey(key, adapter) {
@@ -1569,7 +1586,7 @@ function planSteps(where) {
      <details class="moddet"><summary>Leggi il prompt</summary><pre class="prompt">${esc(AI_PROMPT)}\n\n(segue l'elenco degli alimenti dell'app)</pre></details></li>
     <li><strong>Chiedi alla tua AI.</strong> Apri ChatGPT, Claude, Gemini o un'altra AI, allega la tua dieta (PDF o foto) e l'esempio, poi incolla il prompt.</li>
     <li><strong>Carica la risposta.</strong> Salvala come file <code>.json</code> oppure copiala e incollala qui. L'app controlla tutto e ti dice cosa correggere.
-     <div class="row2"><label class="btn ${on ? 'pri' : ''} filebtn">Carica file<input type="file" id="${on ? 'obFile' : 'planFile'}" accept="application/json,.json,.txt" hidden></label><button class="btn" type="button" data-act="planpaste" data-w="${where}">Incolla testo</button></div>
+     <div class="row2"><label class="btn ${on ? 'pri' : ''} filebtn">Carica file<input type="file" class="fileinp" id="${on ? 'obFile' : 'planFile'}"></label><button class="btn" type="button" data-act="planpaste" data-w="${where}">Incolla testo</button></div>
      <div class="pastebox" id="${on ? 'obPaste' : 'planPaste'}" hidden><textarea rows="6" spellcheck="false" autocapitalize="off" placeholder="Incolla qui la risposta dell'AI"></textarea><button class="btn pri" type="button" data-act="plancheck" data-w="${where}">Controlla</button></div></li>
    </ol>`;
 }
@@ -1634,7 +1651,7 @@ function renderAccount() {
    <div class="card"><h3>Backup</h3>
     <p class="small muted">Un file con obiettivi, piano, condizioni, menù, pasti salvati, alimenti tuoi e tutti i giorni registrati.</p>
     <div class="row2"><button class="btn" type="button" data-act="export">Scarica backup</button><button class="btn" type="button" data-act="copy">Copia backup</button>
-    <label class="btn filebtn">Importa backup<input type="file" id="imp" accept="application/json,.json" hidden></label></div>
+    <label class="btn filebtn">Importa backup<input type="file" class="fileinp" id="imp"></label></div>
     <div id="impBox"></div></div>
    <div class="card"><h3>Informazioni</h3>
     <p class="small muted">Stati, menù, equivalenze e frequenze vengono dal tuo piano; le kcal dall'enciclopedia di Appanzay (valori medi indicativi). Appanzay non sostituisce chi ti segue.</p></div>
@@ -1916,6 +1933,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target, st = S.settings;
+  if (t.type === 'file' && ['obFile', 'planFile', 'imp'].includes(t.id)) { if (t.onchange !== onFilePicked) onFilePicked(e); return }
   if (t.id === 'sK' && +t.value >= 800) { st.kcal = +t.value; save('settings'); render() }
   if (t.id === 'sW' && +t.value >= 1) { st.water = Math.min(20, Math.round(+t.value)); save('settings'); render() }
   if (t.id === 'sG' && +t.value >= 50) { st.glass = +t.value; save('settings'); render() }
@@ -1926,8 +1944,6 @@ document.addEventListener('change', e => {
   if (t.id === 'sS') { if (['F', 'M'].includes(t.value)) st.sesso = t.value; else delete st.sesso; save('settings'); render() }
   if (t.id === 'sT') { if (ATT[t.value]) st.attivita = t.value; else delete st.attivita; save('settings'); render() }
   if (t.id === 'sO') { if (OBI[t.value]) st.obiettivo = t.value; else delete st.obiettivo; save('settings'); render() }
-  if (t.id === 'imp' && t.files[0]) readImport(t.files[0]);
-  if ((t.id === 'obFile' || t.id === 'planFile') && t.files[0]) { readPlanFile(t.files[0], t.id === 'obFile' ? 'onboard' : 'account'); t.value = '' }
   if (t.dataset && t.dataset.shop != null) { const k = t.dataset.shop; S.shop.checked = S.shop.checked || {}; if (t.checked) S.shop.checked[k] = true; else delete S.shop.checked[k]; save('shop'); renderShop() }
 });
 
@@ -2061,6 +2077,7 @@ if (!window.APZ_FIREBASE && !(window.claude && window.claude.use)) afterData();
 setTimeout(() => checkVersion(false), 1500);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - verChecked > 5 * 60000) checkVersion(false) });
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && B.kind !== 'local') { loaded.delete(S.date); await loadDay(S.date); render() }
+  if (document.visibilityState !== 'visible' || B.kind === 'local' || filePicking()) return;
+  loaded.delete(S.date); await loadDay(S.date); if (!filePicking()) render();
 });
 }
